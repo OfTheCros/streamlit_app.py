@@ -345,8 +345,9 @@ def vista_roles(ds):
         tabla(ad, column_config={"Último acceso": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"), "Creada": st.column_config.DatetimeColumn(format="DD/MM/YYYY")})
 
     with pestanas[4]:
-        resumen = cu.groupby("rol_txt").agg(Cuentas=("user_id", "count"), Con_acceso=("ultimo_acceso", lambda s: int(s.notna().sum()))).reset_index()
-        resumen["Nunca ingresaron"] = resumen["Cuentas"] - resumen["Con_acceso"]
+        tmp = cu.assign(_con=cu["ultimo_acceso"].notna().astype(int), _uno=1)
+        resumen = tmp.groupby("rol_txt", as_index=False)[["_uno", "_con"]].sum().rename(columns={"_uno": "Cuentas", "_con": "Con_acceso"})
+        resumen["Nunca ingresaron"] = resumen["Cuentas"].astype(int) - resumen["Con_acceso"].astype(int)
         tabla(resumen.rename(columns={"rol_txt": "Rol", "Con_acceso": "Con algún acceso"}))
         ids = set(cu.loc[cu["rol"] == "alumno", "ref_id"].dropna().astype(int))
         act = ds["alumnos"][(ds["alumnos"]["estado"] != "Baja") & ~ds["alumnos"]["id"].isin(ids)]
@@ -489,12 +490,15 @@ def principal():
 
     ses = D.armar_sesiones(ds["sesiones_raw"], ds["uid_info"], ventana)
     t = st.tabs(["Resumen", "Inicios de sesión", "Usuarios activos", "Usuarios por rol", "Actividad", "Estadísticas"])
-    with t[0]: vista_resumen(ds, ses, ventana)
-    with t[1]: vista_accesos(ds)
-    with t[2]: vista_activos(api, ds, ventana)
-    with t[3]: vista_roles(ds)
-    with t[4]: vista_actividad(ds)
-    with t[5]: vista_estadisticas(ds)
+    for i, (fn, args) in enumerate([(vista_resumen, (ds, ses, ventana)), (vista_accesos, (ds,)), (vista_activos, (api, ds, ventana)),
+                                    (vista_roles, (ds,)), (vista_actividad, (ds,)), (vista_estadisticas, (ds,))]):
+        with t[i]:
+            try:
+                fn(*args)
+            except Exception as e:  # noqa: BLE001  (se muestra el detalle real en vez del mensaje oculto de Streamlit)
+                import traceback
+                st.error(f"Esta pestaña tuvo un error: {type(e).__name__}: {e}")
+                st.code(traceback.format_exc()[-1500:])
 
 
 if "api" not in st.session_state:
