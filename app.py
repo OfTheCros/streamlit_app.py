@@ -22,8 +22,8 @@ h1{font-size:1.7rem!important;margin-bottom:.2rem}
 </style>""", unsafe_allow_html=True)
 
 # ---------------------------------------------------------------- configuración
-URL_DEF = "https://pzyhghbnsgmlsznnzspk.supabase.co"                 # igual que db.js
-KEY_DEF = "sb_publishable_X9Z9vCr6Lz54mK-nJzJGOA_GP9juIjq"           # clave pública (la misma que ya está en db.js)
+URL_DEF = "https://lngqjmpgqpwqjfdsigvp.supabase.co"                 # proyecto del sistema escolar
+KEY_DEF = "sb_publishable_X62IYr08ZF7FBsRIqEucKQ_jSS3l36R"           # clave pública (la misma que ya está en db.js)
 
 
 def cfg(nombre: str, defecto: str) -> str:
@@ -122,6 +122,18 @@ def cargar(_api, uid: str, ciclo: str, dias: int, version: int):
     return D.preparar(raw, ciclo, dias), avisos
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def ciclo_activo(_api, uid: str) -> str:
+    """Ciclo escolar activo configurado en el sistema (config.colegio_ciclo_activo)."""
+    if getattr(_api, "demo", False):
+        return str(pd.Timestamp.now().year)
+    try:
+        r = _api.select("config", "clave,valor", {"clave": "eq.colegio_ciclo_activo"})
+        return str(r[0]["valor"]).strip('"') if r else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 # ---------------------------------------------------------------- inicio de sesión
 def vista_login():
     st.title("📊 Panel de monitoreo · Colegio Mixto Belén")
@@ -156,6 +168,10 @@ def vista_resumen(ds, ses, ventana):
     cu, al, lg = ds["cuentas"], ds["alumnos"], ds["logins"]
     hoy = D._ahora().normalize()
     act = al[(al["ciclo_escolar"] == ds["ciclo"]) & (al["estado"] == "Activo")]
+    if act.empty and len(al):
+        por_ciclo = al.groupby("ciclo_escolar").size().to_dict()
+        st.info(f"No hay estudiantes activos en el ciclo {ds['ciclo']}. En la base hay: "
+                + ", ".join(f"ciclo {k}: {v}" for k, v in sorted(por_ciclo.items())) + ". Cambia el **Ciclo escolar** en la barra lateral.")
     c = st.columns(5)
     kpi(c[0], "En línea ahora", int(ses["en_linea"].sum()), f"Sesiones renovadas en los últimos {ventana} min")
     kpi(c[1], "Ingresaron hoy", int((cu["ultimo_acceso"] >= hoy).sum()), "Cuentas cuyo último acceso fue hoy")
@@ -460,8 +476,11 @@ def principal():
     with st.sidebar:
         st.markdown("### Colegio Mixto Belén")
         st.caption("Modo demostración (datos ficticios)" if api.demo else f"Conectado como {api.email}")
-        activo = str(pd.Timestamp.now().year)
-        ciclo = st.selectbox("Ciclo escolar", [str(int(activo) - i) for i in range(4)], help="Filtra pagos, notas, tareas y estadísticas")
+        anio = pd.Timestamp.now().year
+        act = ciclo_activo(api, "demo" if api.demo else api.uid)
+        opciones = sorted({str(anio + 1), str(anio), str(anio - 1), str(anio - 2)} | ({act} if act.isdigit() else set()), reverse=True)
+        ciclo = st.selectbox("Ciclo escolar", opciones, index=opciones.index(act) if act in opciones else opciones.index(str(anio)),
+                             help="Por defecto, el ciclo activo configurado en el sistema. Filtra pagos, notas, tareas y estadísticas")
         dias = st.select_slider("Historial a analizar (días)", [7, 14, 30, 60, 90, 180], value=60)
         ventana = st.slider("«En línea» = actividad en los últimos (min)", 15, 240, 75, step=15)
         if st.button("🔄 Actualizar datos"):
